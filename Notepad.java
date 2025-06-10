@@ -120,6 +120,9 @@ public class Notepad extends JFrame implements ActionListener {
     	    case "Paste":
     	    	textArea.paste();
     	    	break;
+    	    case "Find":
+    	    case "Replace":
+    	    	new FindAndReplace(this, textArea);
         }
     }
 
@@ -213,7 +216,9 @@ public class Notepad extends JFrame implements ActionListener {
             JOptionPane.showMessageDialog(this, "File saved successfully!");
             return true;
         } catch (IOException e) {
-            JOptionPane.showMessageDialog(this, "Error saving file: " + e.getMessage(), "Error", JOptionPane.ERROR_MESSAGE);
+            JOptionPane.showMessageDialog(this, 
+            	"Error saving file: " + e.getMessage(),
+             	"Error", JOptionPane.ERROR_MESSAGE);
             return false;
         }
     }
