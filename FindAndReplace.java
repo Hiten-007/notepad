@@ -15,16 +15,16 @@ class FindAndReplace extends JDialog {
 		super(parent, "Find And Replace", false);
 		this.textArea = textArea;
 
-		setLayout(new GridLayout(3, 4, 5, 5));
+		setLayout(new GridLayout(4, 4, 5, 5));
 		setSize(300, 150);
 
 		findTextArea = new JTextField();
 		replaceTextArea = new JTextField();
 
 		findNext = new JButton("Find Next");
-		replace = new JButton("Find Next");
-		replaceAll = new JButton("Find Next");
-		cancel = new JButton("Find Next");
+		replace = new JButton("Replace");
+		replaceAll = new JButton("Replace All");
+		cancel = new JButton("Cancel");
 	
 		add(new JLabel("Find: "));
 		add(findTextArea);

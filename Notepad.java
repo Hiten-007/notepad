@@ -3,6 +3,7 @@ import javax.swing.event.*;
 import java.awt.*;
 import java.awt.event.*;
 import java.io.*;
+import javax.swing.text.*;
 
 public class Notepad extends JFrame implements ActionListener {
     JTextArea textArea;
@@ -10,6 +11,7 @@ public class Notepad extends JFrame implements ActionListener {
     JMenu fileMenu, editMenu, subMenu;
     JMenuItem save, saveAs, open, newFile, exit, cut, copy, paste, find;
     JCheckBoxMenuItem replace;
+    JLabel statusBar;
 
     private boolean isModified = false;
     private File currentFile = null;
@@ -18,11 +20,23 @@ public class Notepad extends JFrame implements ActionListener {
         super("Notepad");
         textArea = new JTextArea();
         textArea.getDocument().addDocumentListener(new DocumentListener() {
-            public void changedUpdate(DocumentEvent e) { setModified(true); }
-            public void removeUpdate(DocumentEvent e) { setModified(true); }
-            public void insertUpdate(DocumentEvent e) { setModified(true); }
+            public void changedUpdate(DocumentEvent de) { setModified(true); updateStatusBar(); }
+            public void removeUpdate(DocumentEvent de) { setModified(true); updateStatusBar(); }
+            public void insertUpdate(DocumentEvent de) { setModified(true); updateStatusBar(); }
         });
-        add(textArea, BorderLayout.CENTER);
+
+        textArea.addCaretListener(new CaretListener() {
+            public void caretUpdate(CaretEvent e) {
+                updateStatusBar();
+            }
+        });
+
+        textArea.setLineWrap(true);
+        textArea.setWrapStyleWord(true);
+        textArea.setFont(new Font("Arial", Font.PLAIN, 16));
+
+        JScrollPane scrollPane = new JScrollPane(textArea);
+        add(scrollPane, BorderLayout.CENTER);
 
         menuBar = new JMenuBar();
 
@@ -85,6 +99,9 @@ public class Notepad extends JFrame implements ActionListener {
         find.addActionListener(this);
         replace.addActionListener(this);
 
+        statusBar = new JLabel("Characters: 00 | Lines: 00");
+        add(statusBar, BorderLayout.SOUTH);
+
         setSize(800, 600);
         setDefaultCloseOperation(EXIT_ON_CLOSE);
         setVisible(true);
@@ -125,6 +142,24 @@ public class Notepad extends JFrame implements ActionListener {
     	    	new FindAndReplace(this, textArea);
         }
     }
+
+    private void updateStatusBar() {
+        try {
+            int caretPos = textArea.getCaretPosition();
+            int line = textArea.getLineOfOffset(caretPos);
+            int col = caretPos - textArea.getLineStartOffset(line);
+        
+            String text = textArea.getText();
+            int chars = text.length();
+            int words = text.trim().split("\\s+").length;
+    
+            statusBar.setText("Line: " + (line+1) + "| Col: " + col + "| Chars: " + chars + "| Words " + words);
+        } catch(BadLocationException e){
+            e.printStackTrace();
+        }
+    }
+
+
 
     private void setModified(boolean modified) {
         isModified = modified;
