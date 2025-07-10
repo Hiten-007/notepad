@@ -1,42 +1,44 @@
 import javax.swing.*;
 import javax.swing.event.*;
+import javax.swing.text.*;
 import java.awt.*;
 import java.awt.event.*;
 import java.io.*;
-import javax.swing.text.*;
+import java.util.List;
+import java.util.ArrayList;
+import java.time.LocalTime;
+import java.time.format.DateTimeFormatter;
+
 
 public class Notepad extends JFrame implements ActionListener {
-    JTextArea textArea;
+    private JTabbedPane tabbedPane;
+    private List<DocumentTab> openTabs;
+
     JMenuBar menuBar;
     JMenu fileMenu, editMenu, subMenu;
-    JMenuItem save, saveAs, open, newFile, exit, cut, copy, paste, find;
-    JCheckBoxMenuItem replace;
+    JMenuItem save, saveAs, open, newFile, exit, cut, copy, paste, find, replace, closeTab;
     JLabel statusBar;
 
-    private boolean isModified = false;
-    private File currentFile = null;
+    private AutoSave autoSave;
 
     public Notepad() {
         super("Notepad");
-        textArea = new JTextArea();
-        textArea.getDocument().addDocumentListener(new DocumentListener() {
-            public void changedUpdate(DocumentEvent de) { setModified(true); updateStatusBar(); }
-            public void removeUpdate(DocumentEvent de) { setModified(true); updateStatusBar(); }
-            public void insertUpdate(DocumentEvent de) { setModified(true); updateStatusBar(); }
-        });
+        
+        statusBar = new JLabel("Characters: 00 | Lines: 00");
+        add(statusBar, BorderLayout.SOUTH);
 
-        textArea.addCaretListener(new CaretListener() {
-            public void caretUpdate(CaretEvent e) {
+        tabbedPane = new JTabbedPane();
+        openTabs = new ArrayList<>();
+        add(tabbedPane, BorderLayout.CENTER);
+
+        tabbedPane.addChangeListener(new ChangeListener() {
+            public void stateChanged(ChangeEvent ce) {
                 updateStatusBar();
+                updateTitle();
             }
         });
 
-        textArea.setLineWrap(true);
-        textArea.setWrapStyleWord(true);
-        textArea.setFont(new Font("Arial", Font.PLAIN, 16));
-
-        JScrollPane scrollPane = new JScrollPane(textArea);
-        add(scrollPane, BorderLayout.CENTER);
+        createNewTab();
 
         menuBar = new JMenuBar();
 
@@ -53,13 +55,15 @@ public class Notepad extends JFrame implements ActionListener {
         copy = new JMenuItem("Copy");
         paste = new JMenuItem("Paste");
         find = new JMenuItem("Find");
-        replace = new JCheckBoxMenuItem("Replace", true);
+        replace = new JMenuItem("Replace");
+        closeTab = new JMenuItem("Close Tab");
 
         newFile.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_N, ActionEvent.CTRL_MASK));
         open.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_O, ActionEvent.CTRL_MASK));
         save.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_S, ActionEvent.CTRL_MASK));
         saveAs.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_S, ActionEvent.CTRL_MASK | ActionEvent.SHIFT_MASK));
         exit.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_F4, ActionEvent.ALT_MASK));
+        closeTab.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_W, ActionEvent.CTRL_MASK));
         cut.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_X, ActionEvent.CTRL_MASK));
         copy.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_C, ActionEvent.CTRL_MASK));
         paste.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_V, ActionEvent.CTRL_MASK));
@@ -74,6 +78,7 @@ public class Notepad extends JFrame implements ActionListener {
         fileMenu.add(saveAs);
         fileMenu.addSeparator();
         fileMenu.add(exit);
+        fileMenu.add(closeTab);
 
         editMenu.add(cut);
         editMenu.add(copy);
@@ -93,14 +98,22 @@ public class Notepad extends JFrame implements ActionListener {
         open.addActionListener(this);
         newFile.addActionListener(this);
         exit.addActionListener(this);
+        closeTab.addActionListener(this);
         cut.addActionListener(this);
         copy.addActionListener(this);
         paste.addActionListener(this);
         find.addActionListener(this);
         replace.addActionListener(this);
 
-        statusBar = new JLabel("Characters: 00 | Lines: 00");
-        add(statusBar, BorderLayout.SOUTH);
+        autoSave = new AutoSave(this);
+        autoSave.start();
+
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            if (autoSave != null) {
+                autoSave.endThread();
+            }
+            saveFile();
+        }));
 
         setSize(800, 600);
         setDefaultCloseOperation(EXIT_ON_CLOSE);
@@ -114,75 +127,143 @@ public class Notepad extends JFrame implements ActionListener {
                 saveFile();
                 break;
             case "Save As":
-            	saveFileAs();
+                saveFileAs();
+                break;
             case "Open":
-            	if(confirmSave()){
-    	            openFile();
-            	}
+                if(confirmSave()){
+                    openFile();
+                }
                 break;
             case "New":
                 if(confirmSave()){
-    	            newFile();
-            	}
+                    newFile();
+                }
                 break;
             case "Exit":
-            	exit();
-            	break;
+                exit();
+                break;
             case "Copy":
-    	        textArea.copy();
-    	        break;
-    	    case "Cut":
-    	    	textArea.cut();
-    	    	break;
-    	    case "Paste":
-    	    	textArea.paste();
-    	    	break;
-    	    case "Find":
-    	    case "Replace":
-    	    	new FindAndReplace(this, textArea);
+                getCurrentTab().textArea.copy();
+                break;
+            case "Cut":
+                getCurrentTab().textArea.cut();
+                break;
+            case "Paste":
+                getCurrentTab().textArea.paste();
+                break;
+            case "Find":
+            case "Replace":
+                new FindAndReplace(this, getCurrentTab().textArea);
+                break;
+            case "Close Tab":
+                closeCurrentTab();
+                break;
         }
+    }
+
+    private void createNewTab() {
+        final DocumentTab tab = new DocumentTab();
+    
+        tab.textArea.getDocument().addDocumentListener(new DocumentListener() {
+            public void insertUpdate(DocumentEvent de) {
+                markModified(tab);
+                updateStatusBar();
+            }
+    
+            public void removeUpdate(DocumentEvent de) {
+                markModified(tab);
+                updateStatusBar();
+            }
+    
+            public void changedUpdate(DocumentEvent de) {
+                markModified(tab);
+                updateStatusBar();
+            }
+        });
+    
+        tab.textArea.addCaretListener(new CaretListener() {
+            public void caretUpdate(CaretEvent ce) { updateStatusBar(); }
+        });
+    
+        openTabs.add(tab);
+        tabbedPane.addTab(tab.getTitle(), tab.scrollPane);
+        tabbedPane.setSelectedComponent(tab.scrollPane);
+    
+        updateTitle();
+        updateStatusBar();
+    }
+
+    private void markModified(DocumentTab tab) {
+        tab.isModified = true;
+        updateTabTitle(tab);
+    }
+    
+    private void updateTabTitle(DocumentTab tab) {
+        int index = openTabs.indexOf(tab);
+        if (index != -1) {
+            String title = (tab.currentFile != null) ? tab.currentFile.getName() : "Untitled";
+            if (tab.isModified) title += "*";
+            tabbedPane.setTitleAt(index, title);
+            if (getCurrentTab() == tab) updateTitle();
+        }
+    }
+
+
+    private DocumentTab getCurrentTab() {
+        int index = tabbedPane.getSelectedIndex();
+        return (index >= 0) ? openTabs.get(index) : null;
     }
 
     private void updateStatusBar() {
-        try {
-            int caretPos = textArea.getCaretPosition();
-            int line = textArea.getLineOfOffset(caretPos);
-            int col = caretPos - textArea.getLineStartOffset(line);
-        
-            String text = textArea.getText();
-            int chars = text.length();
-            int words = text.trim().split("\\s+").length;
+        DocumentTab currentTab = getCurrentTab();
+        if (currentTab == null) {
+            statusBar.setText("No file open.");
+            return;
+        }
     
-            statusBar.setText("Line: " + (line+1) + "| Col: " + col + "| Chars: " + chars + "| Words " + words);
-        } catch(BadLocationException e){
-            e.printStackTrace();
+        try {
+            int caretPosition = currentTab.textArea.getCaretPosition();
+            int line = currentTab.textArea.getLineOfOffset(caretPosition);
+            int col = caretPosition - currentTab.textArea.getLineStartOffset(line);
+    
+            String content = currentTab.textArea.getText();
+            int chars = content.length();
+            int words = content.trim().isEmpty() ? 0 : content.trim().split("\\s+").length;
+    
+            statusBar.setText("Line: " + (line + 1) + " | Col: " + (col + 1) +
+                    " | Chars: " + chars + " | Words: " + words);
+        } catch (BadLocationException e) {
+            statusBar.setText("Line: 1 | Col: 1 | Chars: 0 | Words: 0");
         }
     }
 
 
-
-    private void setModified(boolean modified) {
-        isModified = modified;
-        updateTitle();
-    }
-
     private void updateTitle() {
-        String title = (currentFile != null) ? currentFile.getName() : "Untitled";
-        if (isModified) 
-        	title += "*";
-        setTitle(title + " - Notepad");
+        DocumentTab tab = getCurrentTab();
+        if (tab != null) {
+            String title = (tab.currentFile != null) ? tab.currentFile.getName() : "Untitled";
+            if (tab.isModified) {
+                title += "*";
+            }
+            setTitle(title + " - Notepad");
+        } else {
+            setTitle("Notepad");
+        }
     }
+
 
     private boolean confirmSave() {
-        if (!isModified) 
-        	return true;
-        
+        DocumentTab tab = getCurrentTab();
+        if (tab == null || !tab.isModified) {
+            return true;
+        }
+    
         int option = JOptionPane.showConfirmDialog(this,
-            "Do you want to save changes?",
+            "Do you want to save changes to " + tab.getTitle() + "?",
             "Notepad",
             JOptionPane.YES_NO_CANCEL_OPTION,
             JOptionPane.WARNING_MESSAGE);
-        
+    
         if (option == JOptionPane.YES_OPTION) {
             return saveFile();
         } else if (option == JOptionPane.NO_OPTION) {
@@ -191,84 +272,151 @@ public class Notepad extends JFrame implements ActionListener {
         return false;
     }
 
+
     private void openFile() {
         FileDialog fileDialog = new FileDialog(this, "Open", FileDialog.LOAD);
         fileDialog.setVisible(true);
         String directory = fileDialog.getDirectory();
         String fileName = fileDialog.getFile();
+    
         if (fileName != null) {
-            try (BufferedReader br = new BufferedReader(new FileReader(directory + fileName))) {
+            File file = new File(directory, fileName);
+    
+            for (DocumentTab tab : openTabs) {
+                if (file.equals(tab.currentFile)) {
+                    tabbedPane.setSelectedComponent(tab.scrollPane);
+                    return;
+                }
+            }
+    
+            try (BufferedReader br = new BufferedReader(new FileReader(file))) {
                 StringBuilder content = new StringBuilder();
                 String line;
                 while ((line = br.readLine()) != null) {
-                    content.append(line);
-                    content.append("\n");
+                    content.append(line).append("\n");
                 }
-                textArea.setText(CaesarCipher.decrypt(content.toString()));
+    
+                DocumentTab tab = new DocumentTab();
+                tab.textArea.setText(CaesarCipher.decrypt(content.toString()));
+                tab.currentFile = file;
+                tab.isModified = false;
+    
+                openTabs.add(tab);
+                tabbedPane.addTab(tab.getTitle(), tab.scrollPane);
+                int index = tabbedPane.indexOfComponent(tab.scrollPane);
+                tabbedPane.setToolTipTextAt(index, file.getAbsolutePath());
+                tabbedPane.setSelectedComponent(tab.scrollPane);
+                updateTitle();
+                updateStatusBar();
+    
             } catch (IOException e) {
-                e.printStackTrace();
                 JOptionPane.showMessageDialog(this, "Error opening file: " + e.getMessage());
             }
         }
     }
 
+
+
     private void newFile() {
-        textArea.setText("");
-        currentFile = null;
-        setModified(false);
+        createNewTab();
     }
 
-    private boolean saveFile() {
-        if (currentFile != null) {
-            return saveToFile(currentFile);
+    public boolean saveFile() {
+        DocumentTab tab = getCurrentTab();
+        if (tab == null) return false;
+    
+        if (tab.currentFile != null) {
+            return saveToFile(tab, tab.currentFile);
+        } else {
+            return saveFileAs();
         }
-        return saveFileAs();
     }
 
-    private boolean saveFileAs() {
+
+    public boolean saveFileAs() {
+        DocumentTab tab = getCurrentTab();
+        if (tab == null) return false;
+    
         FileDialog fileDialog = new FileDialog(this, "Save As", FileDialog.SAVE);
         fileDialog.setFile("*.txt");
         fileDialog.setVisible(true);
-        
+    
         String directory = fileDialog.getDirectory();
         String fileName = fileDialog.getFile();
-        if (fileName == null) 
-        	return false;
-        
+        if (fileName == null) return false;
+    
         if (!fileName.endsWith(".txt")) {
             fileName += ".txt";
         }
-        
+    
         File file = new File(directory, fileName);
-        return saveToFile(file);
+        return saveToFile(tab, file);
     }
 
-    private boolean saveToFile(File file) {
+
+    public boolean saveToFile(DocumentTab tab, File file) {
         try (BufferedWriter bw = new BufferedWriter(new FileWriter(file))) {
-            bw.write(CaesarCipher.encrypt(textArea.getText()));
-            currentFile = file;
-            setModified(false);
-            JOptionPane.showMessageDialog(this, "File saved successfully!");
+            bw.write(CaesarCipher.encrypt(tab.textArea.getText()));
+            tab.currentFile = file;
+            tab.isModified = false;
+            updateTabTitle(tab);
+    
+            String currentStatus = statusBar.getText();
+            String time = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss"));
+            String updatedStatus = currentStatus + " File saved at: " + time;
+            statusBar.setText(updatedStatus);
+    
             return true;
         } catch (IOException e) {
-            JOptionPane.showMessageDialog(this, 
-            	"Error saving file: " + e.getMessage(),
-             	"Error", JOptionPane.ERROR_MESSAGE);
+            JOptionPane.showMessageDialog(this,
+                "Error saving file: " + e.getMessage(),
+                "Error", JOptionPane.ERROR_MESSAGE);
             return false;
         }
     }
 
-    private void exit() {
-        if (confirmSave()) {
-            System.exit(0);
+    private void closeCurrentTab() {
+        DocumentTab tab = getCurrentTab();
+        if (tab == null) return;
+    
+        if (!tab.isModified || confirmSave()) {
+            int index = tabbedPane.getSelectedIndex();
+            tabbedPane.remove(index);
+            openTabs.remove(tab);
+    
+            if (tabbedPane.getTabCount() == 0) {
+                updateTitle();
+                statusBar.setText("No file open.");
+            } else {
+                updateTitle();
+                updateStatusBar();
+            }
+
         }
     }
 
+
+    private void exit() {
+        if (autoSave != null) autoSave.endThread();
+    
+        for (int i = 0; i < openTabs.size(); i++) {
+            tabbedPane.setSelectedIndex(i); 
+            if (!confirmSave()) return;    
+        }
+    
+        System.exit(0);
+    }
+
+    public List<DocumentTab> getOpenTabs() {
+        return openTabs;
+    }
+
+
     public static void main(String[] args) {
         SwingUtilities.invokeLater(new Runnable(){
-        	public void run(){
-        		new Notepad();
-        	}
+            public void run(){
+                new Notepad();
+            }
         });
     }
 }
